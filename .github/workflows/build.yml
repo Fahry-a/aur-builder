@@ -97,6 +97,60 @@ jobs:
               python3 scripts/merge_repository.py
             '
 
+      - name: Import GPG signing key
+        env:
+          FOENUI_GPG_PRIVATE_KEY: ${{ secrets.FOENUI_GPG_PRIVATE_KEY }}
+          FOENUI_GPG_PASSPHRASE: ${{ secrets.FOENUI_GPG_PASSPHRASE }}
+        run: |
+          set -Eeuo pipefail
+          : "${FOENUI_GPG_PRIVATE_KEY:?Missing FOENUI_GPG_PRIVATE_KEY secret}"
+          install -d -m 700 "$RUNNER_TEMP/foenui-gnupg"
+          echo "GNUPGHOME=$RUNNER_TEMP/foenui-gnupg" >> "$GITHUB_ENV"
+          export GNUPGHOME="$RUNNER_TEMP/foenui-gnupg"
+          printf '%s\n' "$FOENUI_GPG_PRIVATE_KEY" | gpg --batch --import
+          if ! gpg --batch --with-colons --list-secret-keys 8B7152C67897A0EFD9B44903957098BB73A564EB | grep -q '^sec:'; then
+            echo "The imported key does not contain the expected private signing key."
+            exit 1
+          fi
+
+      - name: Sign packages and repository database
+        env:
+          FOENUI_GPG_PASSPHRASE: ${{ secrets.FOENUI_GPG_PASSPHRASE }}
+        run: |
+          set -Eeuo pipefail
+          FINGERPRINT="8B7152C67897A0EFD9B44903957098BB73A564EB"
+          sign_file() {
+            local file="$1"
+            if [[ -n "${FOENUI_GPG_PASSPHRASE:-}" ]]; then
+              printf '%s' "$FOENUI_GPG_PASSPHRASE" |
+                gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+                  --local-user "$FINGERPRINT" --detach-sign --output "$file.sig" "$file"
+            else
+              gpg --batch --yes --local-user "$FINGERPRINT" \
+                --detach-sign --output "$file.sig" "$file"
+            fi
+          }
+
+          shopt -s nullglob
+          packages=(repo/x86_64/*.pkg.tar.zst)
+          (("${#packages[@]}" > 0)) || { echo "No package archives to sign"; exit 1; }
+          for package in "${packages[@]}"; do
+            sign_file "$package"
+          done
+
+          DB_ARCHIVE="repo/x86_64/foenui-repo.db.tar.gz"
+          DB_FILE="repo/x86_64/foenui-repo.db"
+          [[ -s "$DB_ARCHIVE" && -s "$DB_FILE" ]]
+          sign_file "$DB_ARCHIVE"
+          cp "$DB_ARCHIVE.sig" "$DB_FILE.sig"
+
+          # Verify every signature before anything is uploaded.
+          for package in "${packages[@]}"; do
+            gpg --batch --verify "$package.sig" "$package"
+          done
+          gpg --batch --verify "$DB_ARCHIVE.sig" "$DB_ARCHIVE"
+          gpg --batch --verify "$DB_FILE.sig" "$DB_FILE"
+
       - name: Configure SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -136,7 +190,9 @@ jobs:
           rsync -av --no-perms --no-owner --no-group \
             -e "ssh -p $PORT" \
             repo/x86_64/foenui-repo.db.tar.gz \
+            repo/x86_64/foenui-repo.db.tar.gz.sig \
             repo/x86_64/foenui-repo.db \
+            repo/x86_64/foenui-repo.db.sig \
             "$REMOTE:$DEST"
 
           curl --fail --silent --show-error \

@@ -96,15 +96,19 @@ def main() -> None:
         raise RuntimeError("Repository contains no package archives")
 
     import subprocess
+    db_archive = REPO_DIR / DB_NAME
     subprocess.run(
-        ["repo-add", "--quiet", str(REPO_DIR / DB_NAME), *map(str, archives)],
+        ["repo-add", "--quiet", str(db_archive), *map(str, archives)],
         check=True,
     )
-    # The VPS repository directory is on an rclone FUSE mount, which does not
-    # reliably support symlinks. Publish a regular duplicate for pacman’s
-    # conventional <repo>.db URL instead of creating a symlink.
+
+    # repo-add creates the conventional .db path as a symlink to .db.tar.gz.
+    # The VPS repository is served from an rclone FUSE mount, where symlinks
+    # are unreliable. Remove that symlink before copying so copy2 does not
+    # resolve both paths to the same file and raise SameFileError.
     db_file = REPO_DIR / "foenui-repo.db"
-    shutil.copy2(REPO_DIR / DB_NAME, db_file)
+    db_file.unlink(missing_ok=True)
+    shutil.copy2(db_archive, db_file)
     print(f"Repository DB generated with {len(archives)} package archives.")
 
 
