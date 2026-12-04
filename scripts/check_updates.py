@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO_URL = os.environ.get("AUR_REPO_URL", "https://aur.foenui.net/x86_64").rstrip("/")
-DB_NAME = "fahry-aur.db.tar.gz"
+DB_NAME = "foenui-repo.db.tar.gz"
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
 
 
@@ -32,7 +32,7 @@ def read_package_list() -> list[str]:
 def get_aur_base(name: str) -> str:
     query = urllib.parse.urlencode({"arg[]": name})
     request = urllib.request.Request(
-        f"{AUR_RPC}?{query}", headers={"User-Agent": "fahry-aur-builder/3"}
+        f"{AUR_RPC}?{query}", headers={"User-Agent": "foenui-repo-builder/3"}
     )
     with urllib.request.urlopen(request, timeout=30) as response:
         payload = json.load(response)
@@ -92,7 +92,7 @@ def parse_desc(content: str) -> dict[str, str]:
 
 def fetch_repo_versions() -> dict[str, str]:
     url = f"{REPO_URL}/{DB_NAME}"
-    request = urllib.request.Request(url, headers={"User-Agent": "fahry-aur-builder/3"})
+    request = urllib.request.Request(url, headers={"User-Agent": "foenui-repo-builder/3"})
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
             archive = response.read()
