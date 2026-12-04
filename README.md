@@ -1,9 +1,10 @@
 # Fahry AUR Binary Repository
 
-Build AUR packages and their missing AUR dependencies in GitHub Actions, then
-publish the resulting pacman repository through GitHub Pages.
+This repository builds configured AUR packages in isolated GitHub Actions matrix
+jobs and publishes a pacman repository to the FOENUI VPS at
+https://aur.foenui.net/.
 
-## 1. Configure packages
+## Configure packages
 
 Edit `packages.txt`, one AUR package name per line:
 
@@ -11,75 +12,71 @@ Edit `packages.txt`, one AUR package name per line:
 waywallen
 ```
 
-The builder automatically:
-- Reads dependency metadata from each AUR package's `.SRCINFO`.
-- Installs dependencies available in official Arch repositories.
-- Finds missing dependencies in the AUR and builds them before their dependants.
-- Installs split-package outputs so later builds can use them.
-- Includes built AUR dependencies in the published repository.
+The workflow:
+- Reads the current `fahry-aur.db` from the VPS.
+- Reads each AUR package's `.SRCINFO` and compares every split-package output
+  version with the published repository version.
+- Skips a package base when all its outputs already have the same version.
+- Builds each outdated/missing package base in its own matrix job.
+- Resolves and builds missing official/AUR dependencies in the Arch container.
+- Merges new archives with package archives referenced by the current DB.
+- Runs `repo-add` once, then uploads package files before publishing the DB.
 
-You do not need to put AUR dependencies before their dependants. Keep only the
-top-level packages you want to publish in `packages.txt`.
+The version comparison uses `epoch:pkgver-pkgrel` (with epoch omitted when zero).
+A source change that does not increment `pkgrel` is intentionally treated as the
+same package version and will be skipped. Bump `pkgrel` in the AUR PKGBUILD to
+request a rebuild.
 
-The resolver supports exact AUR package names and simple virtual dependencies
-whose provider advertises the matching name in `provides`. If multiple AUR
-providers exist, it selects the first matching result; add a provider package
-explicitly to `packages.txt` if that choice is unsuitable.
+## GitHub Actions secrets
 
-## 2. Enable GitHub Pages
+Add these under **Repository → Settings → Secrets and variables → Actions**:
 
-Open **Settings → Pages**, then set **Build and deployment → Source** to
-**GitHub Actions**.
+| Secret | Value |
+|---|---|
+| `VPS_HOST` | VPS hostname or IP address |
+| `VPS_USER` | SSH user allowed to write the repository directory |
+| `VPS_SSH_KEY` | Private SSH key for that user |
+| `VPS_KNOWN_HOSTS` | Verified SSH host-key line(s), e.g. output from `ssh-keyscan -H HOST` after independently verifying the fingerprint |
 
-The workflow runs on pushes affecting the package list, scripts, README, or
-workflow; it can also be started manually and runs every Monday at 03:17 UTC.
+Optional:
 
-## 3. Add the repository to pacman
+| Secret | Value |
+|---|---|
+| `VPS_PORT` | SSH port; defaults to `22` |
 
-After the first successful deployment, add this to `/etc/pacman.conf`, above
-the official repository sections:
+Do not put SSH credentials in the build job. AUR PKGBUILDs execute arbitrary
+commands; only the deploy job receives the SSH secrets. The VPS SSH user must
+be able to create files under:
+
+```text
+/foenui/data/publicFiles/package/archlinux-package/x86_64/
+```
+
+## Add the repository to pacman
+
+Add this to `/etc/pacman.conf`:
 
 ```ini
 [fahry-aur]
 SigLevel = Optional
-Server = https://Fahry-a.github.io/aur-builder/$arch
+Server = https://aur.foenui.net/$arch
 ```
 
-Replace the username and repository name with your GitHub values, then run:
+Then run:
 
 ```bash
 sudo pacman -Sy
 pacman -Sl fahry-aur
-sudo pacman -S nama-package
+sudo pacman -S package-name
 ```
 
-Update installed packages together with the rest of the system using
-`sudo pacman -Syu`.
+The repository currently targets x86_64 and packages are unsigned. For stronger
+supply-chain protection, review PKGBUILDs before adding them and configure
+package signing with a trusted GPG key.
 
-GitHub Pages serves the repository at the site root, under `x86_64/`. It may
-take a few minutes to become available after the first deployment.
+## Workflow schedule
 
-## 4. Local test
-
-On an Arch Linux x86_64 machine with Docker installed:
-
-```bash
-docker run --rm -v "$PWD:/work" -w /work archlinux:base-devel bash scripts/build.sh
-```
-
-The generated repository is in `repo/x86_64/`.
-
-## Security and limitations
-
-- AUR PKGBUILDs are community-maintained build scripts and execute arbitrary
-  commands. Review package sources before adding them. The workflow does not
-  build untrusted pull requests.
-- Builds run in a disposable Arch Linux container, not a separate devtools
-  clean chroot for every package. AUR dependency builds share that container.
-- Packages are currently unsigned. `SigLevel = Optional` permits installation
-  without package signatures; use GPG signing and a trusted key for stronger
-  supply-chain protection.
-- The target architecture is x86_64. Every scheduled run rebuilds the package
-  set from scratch.
-- The resolver reads `.SRCINFO` to inspect dependency metadata without
-  sourcing PKGBUILDs. See https://man.archlinux.org/man/SRCINFO.5.en.
+The workflow runs when package configuration, scripts, documentation, or the
+workflow changes; it can also be started manually. A weekly check runs Monday
+at 03:17 UTC. If every configured package version already matches the VPS DB,
+the build and deploy jobs are skipped.
