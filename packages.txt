@@ -1,0 +1,5 @@
+# One AUR package name per line.
+# Keep AUR dependencies BEFORE the packages that depend on them.
+# Example:
+# paru
+# visual-studio-code-bin
