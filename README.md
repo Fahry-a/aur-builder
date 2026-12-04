@@ -1,4 +1,4 @@
-# Fahry AUR Binary Repository
+# FOENUI Binary Repository
 
 This repository builds configured AUR packages in isolated GitHub Actions matrix
 jobs and publishes a pacman repository to the FOENUI VPS at
@@ -13,7 +13,7 @@ waywallen
 ```
 
 The workflow:
-- Reads the current `fahry-aur.db` from the VPS.
+- Reads the current `foenui-repo.db` from the VPS.
 - Reads each AUR package's `.SRCINFO` and compares every split-package output
   version with the published repository version.
 - Skips a package base when all its outputs already have the same version.
@@ -57,7 +57,7 @@ be able to create files under:
 Add this to `/etc/pacman.conf`:
 
 ```ini
-[fahry-aur]
+[foenui-repo]
 SigLevel = Optional
 Server = https://aur.foenui.net/$arch
 ```
@@ -66,7 +66,7 @@ Then run:
 
 ```bash
 sudo pacman -Sy
-pacman -Sl fahry-aur
+pacman -Sl foenui-repo
 sudo pacman -S package-name
 ```
 
