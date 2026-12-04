@@ -6,7 +6,7 @@ ARCH="${CARCH:-x86_64}"
 REPO_DIR="${ROOT}/repo/${ARCH}"
 BUILD_ROOT="/tmp/foenui-repo-build"
 REPO_NAME="${REPO_NAME:-foenui-repo}"
-REPO_URL="${AUR_REPO_URL:-https://aur.foenui.net}"
+REPO_URL="${AUR_REPO_URL:-https://aur.foenui.net/x86_64}"
 
 log() { printf '[%s] %s\n' "$(date -u +'%H:%M:%S')" "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -21,7 +21,7 @@ if ! grep -q '^\[foenui-repo\]$' /etc/pacman.conf; then
 
 [foenui-repo]
 SigLevel = Optional
-Server = ${REPO_URL}/\$arch
+Server = ${REPO_URL}
 EOF
 fi
 
