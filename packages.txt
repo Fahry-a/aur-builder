@@ -3,3 +3,4 @@
 # Example:
 # paru
 # visual-studio-code-bin
+waywallen
