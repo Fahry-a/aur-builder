@@ -108,7 +108,10 @@ jobs:
           echo "GNUPGHOME=$RUNNER_TEMP/foenui-gnupg" >> "$GITHUB_ENV"
           export GNUPGHOME="$RUNNER_TEMP/foenui-gnupg"
           printf '%s\n' "$FOENUI_GPG_PRIVATE_KEY" | gpg --batch --import
-          gpg --batch --list-secret-keys 8B7152C67897A0EFD9B44903957098BB73A564EB >/dev/null
+          if ! gpg --batch --with-colons --list-secret-keys 8B7152C67897A0EFD9B44903957098BB73A564EB | grep -q '^sec:'; then
+            echo "The imported key does not contain the expected private signing key."
+            exit 1
+          fi
 
       - name: Sign packages and repository database
         env:
@@ -187,7 +190,9 @@ jobs:
           rsync -av --no-perms --no-owner --no-group \
             -e "ssh -p $PORT" \
             repo/x86_64/foenui-repo.db.tar.gz \
+            repo/x86_64/foenui-repo.db.tar.gz.sig \
             repo/x86_64/foenui-repo.db \
+            repo/x86_64/foenui-repo.db.sig \
             "$REMOTE:$DEST"
 
           curl --fail --silent --show-error \
