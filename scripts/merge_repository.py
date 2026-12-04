@@ -100,9 +100,11 @@ def main() -> None:
         ["repo-add", "--quiet", str(REPO_DIR / DB_NAME), *map(str, archives)],
         check=True,
     )
-    db_link = REPO_DIR / "foenui-repo.db"
-    if not db_link.exists():
-        db_link.symlink_to(DB_NAME)
+    # The VPS repository directory is on an rclone FUSE mount, which does not
+    # reliably support symlinks. Publish a regular duplicate for pacman’s
+    # conventional <repo>.db URL instead of creating a symlink.
+    db_file = REPO_DIR / "foenui-repo.db"
+    shutil.copy2(REPO_DIR / DB_NAME, db_file)
     print(f"Repository DB generated with {len(archives)} package archives.")
 
 
