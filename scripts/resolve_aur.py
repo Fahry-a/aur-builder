@@ -122,10 +122,12 @@ def build_aur(dep: str) -> None:
                 raise RuntimeError(f"Setelah build dependency, '{child}' masih belum terpenuhi")
 
         log(f"Build AUR: {base}")
+        run(["chown", "-R", f"{BUILDER}:{BUILDER}", str(source)])
         command = f"cd {shlex.quote(str(source))} && makepkg --syncdeps --cleanbuild --noconfirm"
         run(["runuser", "-u", BUILDER, "--", "bash", "-lc", command])
 
-        list_command = f"cd {shlex.quote(str(source))} && makepkg --packagelist"
+        list_command = (f"cd {shlex.quote(str(source))} && makepkg --packagelist "
+                        "| while IFS= read -r f; do realpath \"$f\"; done")
         result = run(["runuser", "-u", BUILDER, "--", "bash", "-lc", list_command],
                      capture=True)
         artifacts = [Path(line.strip()) for line in result.stdout.splitlines() if line.strip()]
