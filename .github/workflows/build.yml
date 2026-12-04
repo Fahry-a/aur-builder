@@ -88,6 +88,8 @@ jobs:
         run: |
           docker run --rm \
             --env AUR_REPO_URL \
+            --env HOST_UID="$(id -u)" \
+            --env HOST_GID="$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
             archlinux:base-devel \
@@ -96,6 +98,7 @@ jobs:
               pacman -Syu --noconfirm
               pacman -S --needed --noconfirm python
               python3 scripts/merge_repository.py
+              chown -R "$HOST_UID:$HOST_GID" repo
             '
 
       - name: Import GPG signing key
