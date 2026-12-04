@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select AUR package bases whose .SRCINFO versions differ from the live repo DB."""
+"""Select AUR package bases whose outputs are missing or outdated in the live repo."""
 from __future__ import annotations
 
 import io
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO_URL = os.environ.get("AUR_REPO_URL", "https://aur.foenui.net/x86_64").rstrip("/")
 DB_NAME = "foenui-repo.db.tar.gz"
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
+USER_AGENT = "foenui-repo-builder/3"
 
 
 def read_package_list() -> list[str]:
@@ -36,7 +37,7 @@ def get_aur_bases(names: list[str]) -> dict[str, str]:
         chunk = names[start:start + chunk_size]
         query = urllib.parse.urlencode([("arg[]", name) for name in chunk])
         request = urllib.request.Request(
-            f"{AUR_RPC}?{query}", headers={"User-Agent": "foenui-repo-builder/3"}
+            f"{AUR_RPC}?{query}", headers={"User-Agent": USER_AGENT}
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             payload = json.load(response)
@@ -98,9 +99,10 @@ def parse_desc(content: str) -> dict[str, str]:
     return result
 
 
-def fetch_repo_versions() -> dict[str, str]:
+def fetch_repo_packages() -> dict[str, tuple[str, str]]:
+    """Return NAME -> (VERSION, FILENAME) from the published repository DB."""
     url = f"{REPO_URL}/{DB_NAME}"
-    request = urllib.request.Request(url, headers={"User-Agent": "foenui-repo-builder/3"})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
             archive = response.read()
@@ -109,7 +111,8 @@ def fetch_repo_versions() -> dict[str, str]:
             print("Repository DB not found yet; all configured packages need a build.")
             return {}
         raise
-    versions: dict[str, str] = {}
+
+    packages: dict[str, tuple[str, str]] = {}
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as db:
         for member in db.getmembers():
             if not member.isfile() or not member.name.endswith("/desc"):
@@ -118,16 +121,51 @@ def fetch_repo_versions() -> dict[str, str]:
             if stream is None:
                 continue
             metadata = parse_desc(stream.read().decode("utf-8", errors="replace"))
-            if metadata.get("NAME") and metadata.get("VERSION"):
-                versions[metadata["NAME"]] = metadata["VERSION"]
-    return versions
+            name = metadata.get("NAME")
+            version = metadata.get("VERSION")
+            filename = metadata.get("FILENAME")
+            if name and version and filename:
+                # Never allow a database entry to escape the repository directory.
+                if Path(filename).name != filename:
+                    raise RuntimeError(f"Unsafe package filename in repository DB: {filename}")
+                packages[name] = (version, filename)
+    return packages
+
+
+def package_archive_exists(filename: str) -> bool:
+    """Check the actual published archive, not just its repository DB entry."""
+    url = f"{REPO_URL}/{urllib.parse.quote(filename, safe='')}"
+    request = urllib.request.Request(
+        url, method="HEAD", headers={"User-Agent": USER_AGENT}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return 200 <= response.status < 300
+    except urllib.error.HTTPError as exc:
+        if exc.code in {404, 410}:
+            return False
+        # Some static servers do not implement HEAD. Retry with a small ranged GET.
+        if exc.code not in {405, 501}:
+            raise
+
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status in {200, 206}
+    except urllib.error.HTTPError as exc:
+        if exc.code in {404, 410}:
+            return False
+        raise
 
 
 def main() -> None:
     packages = read_package_list()
     if not packages:
         raise RuntimeError("packages.txt is empty")
-    live_versions = fetch_repo_versions()
+    live_packages = fetch_repo_packages()
     aur_bases = get_aur_bases(packages)
     work = ROOT / ".aur-check"
     work.mkdir(exist_ok=True)
@@ -142,19 +180,29 @@ def main() -> None:
             seen_bases.add(base)
             srcinfo = fetch_srcinfo(base, work)
             version, output_names = parse_srcinfo(srcinfo)
-            mismatches = [
-                output for output in output_names
-                if live_versions.get(output) != version
-            ]
-            if mismatches:
-                print(
-                    f"BUILD {base}: expected {version}; missing/outdated: "
-                    + ", ".join(mismatches)
-                )
+
+            outdated: list[str] = []
+            missing_archives: list[str] = []
+            for output in output_names:
+                published = live_packages.get(output)
+                if published is None or published[0] != version:
+                    outdated.append(output)
+                    continue
+                filename = published[1]
+                if not package_archive_exists(filename):
+                    missing_archives.append(filename)
+
+            if outdated or missing_archives:
+                reasons = []
+                if outdated:
+                    reasons.append("missing/outdated DB entries: " + ", ".join(outdated))
+                if missing_archives:
+                    reasons.append("missing archives: " + ", ".join(missing_archives))
+                print(f"BUILD {base}: expected {version}; " + "; ".join(reasons))
                 if base not in selected:
                     selected.append(base)
             else:
-                print(f"SKIP {base}: all package outputs already at {version}")
+                print(f"SKIP {base}: all package outputs and archives available at {version}")
     finally:
         subprocess.run(["rm", "-rf", str(work)], check=False)
 
