@@ -1,4 +1,4 @@
-name: Build AUR binary repository
+name: Build and deploy Fahry AUR repository
 
 on:
   push:
@@ -14,40 +14,131 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: aur-repository-pages
+  group: fahry-aur-vps-deploy
   cancel-in-progress: false
 
+env:
+  AUR_REPO_URL: https://aur.foenui.net/x86_64
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.check.outputs.matrix }}
+      has_updates: ${{ steps.check.outputs.has_updates }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check published versions against AUR .SRCINFO
+        id: check
+        run: python3 scripts/check_updates.py
+
   build:
+    needs: check
+    if: needs.check.outputs.has_updates == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.check.outputs.matrix) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build package and missing AUR dependencies in Arch Linux
+        env:
+          TARGET_PACKAGE: ${{ matrix.package }}
+        run: |
+          docker run --rm \
+            --env TARGET_PACKAGE \
+            --volume "$GITHUB_WORKSPACE:/work" \
+            --workdir /work \
+            archlinux:base-devel \
+            bash -lc '
+              set -Eeuo pipefail
+              printf "%s\\n" "$TARGET_PACKAGE" > packages.txt
+              bash scripts/build.sh
+            '
+
+      - name: Upload package archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: aur-${{ matrix.package }}
+          path: repo/x86_64/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy:
+    needs: [check, build]
+    if: needs.check.outputs.has_updates == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Build packages in Arch Linux
+      - name: Download all matrix build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: incoming
+          merge-multiple: true
+
+      - name: Merge artifacts and regenerate repository database
         run: |
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
             archlinux:base-devel \
-            bash scripts/build.sh
+            bash -lc '
+              set -Eeuo pipefail
+              pacman -Syu --noconfirm
+              pacman -S --needed --noconfirm python
+              python3 scripts/merge_repository.py
+            '
 
-      - name: Upload repository artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: repo
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Upload package files, then publish the database
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          set -Eeuo pipefail
+          : "${VPS_HOST:?Missing VPS_HOST secret}"
+          : "${VPS_USER:?Missing VPS_USER secret}"
+          : "${{ secrets.VPS_SSH_KEY }}" >/dev/null
+          : "${{ secrets.VPS_KNOWN_HOSTS }}" >/dev/null
+          PORT="${VPS_PORT:-22}"
+          REMOTE="${VPS_USER}@${VPS_HOST}"
+          DEST="/foenui/data/publicFiles/package/archlinux-package/x86_64/"
+
+          ssh -p "$PORT" "$REMOTE" "mkdir -p '$DEST'"
+
+          # Publish package archives first. The old DB remains valid during this step.
+          rsync -av --no-perms --no-owner --no-group \
+            -e "ssh -p $PORT" \
+            --include='*.pkg.tar.*' --exclude='*' \
+            repo/x86_64/ "$REMOTE:$DEST"
+
+          # Publish the new DB archive and its symlink last.
+          rsync -av --no-perms --no-owner --no-group \
+            -e "ssh -p $PORT" \
+            repo/x86_64/fahry-aur.db.tar.gz \
+            repo/x86_64/fahry-aur.db \
+            "$REMOTE:$DEST"
+
+          curl --fail --silent --show-error \
+            https://aur.foenui.net/x86_64/fahry-aur.db \
+            --output /dev/null
