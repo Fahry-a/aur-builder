@@ -103,6 +103,8 @@ jobs:
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -Eeuo pipefail
+          : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY secret}"
+          : "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS secret}"
           install -d -m 700 ~/.ssh
           printf '%s\\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
@@ -118,8 +120,6 @@ jobs:
           set -Eeuo pipefail
           : "${VPS_HOST:?Missing VPS_HOST secret}"
           : "${VPS_USER:?Missing VPS_USER secret}"
-          : "${{ secrets.VPS_SSH_KEY }}" >/dev/null
-          : "${{ secrets.VPS_KNOWN_HOSTS }}" >/dev/null
           PORT="${VPS_PORT:-22}"
           REMOTE="${VPS_USER}@${VPS_HOST}"
           DEST="/foenui/data/publicFiles/package/archlinux-package/x86_64/"
