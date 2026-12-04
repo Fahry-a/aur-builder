@@ -42,7 +42,7 @@ the official repository sections:
 ```ini
 [fahry-aur]
 SigLevel = Optional
-Server = https://YOUR_GITHUB_USERNAME.github.io/YOUR_REPOSITORY_NAME/$arch
+Server = https://Fahry-a.github.io/aur-builder/$arch
 ```
 
 Replace the username and repository name with your GitHub values, then run:
