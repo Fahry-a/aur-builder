@@ -69,7 +69,8 @@ def main() -> None:
         raise RuntimeError("No package archives found in downloaded build artifacts")
 
     # Reuse every package archive referenced by the currently published DB.
-    for filename in existing_filenames():
+    old_filenames = existing_filenames()
+    for filename in old_filenames:
         target = REPO_DIR / filename
         if target.is_file():
             continue
@@ -84,10 +85,13 @@ def main() -> None:
                     "fahry-aur.files", "fahry-aur.files.tar.gz"):
         (REPO_DIR / pattern).unlink(missing_ok=True)
 
-    archives = sorted(
-        p for p in REPO_DIR.glob("*.pkg.tar.*")
-        if not p.name.endswith((".sig", ".sig.gpg"))
-    )
+    incoming_names = {p.name for p in incoming_packages}
+    old_archives = [
+        REPO_DIR / name for name in old_filenames
+        if (REPO_DIR / name).is_file() and name not in incoming_names
+    ]
+    new_archives = [REPO_DIR / p.name for p in incoming_packages]
+    archives = old_archives + new_archives
     if not archives:
         raise RuntimeError("Repository contains no package archives")
 
