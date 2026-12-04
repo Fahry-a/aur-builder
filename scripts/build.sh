@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -9,8 +8,8 @@ BUILD_ROOT="/tmp/foenui-repo-build"
 REPO_NAME="${REPO_NAME:-foenui-repo}"
 REPO_URL="${AUR_REPO_URL:-https://aur.foenui.net/x86_64}"
 
-log() { printf '[%s] %s\n' "$(date -u +'%H:%M:%S')" "$*"; }
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[%s] %s\\n' "$(date -u +'%H:%M:%S')" "$*"; }
+die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 
 [[ -f "${ROOT}/packages.txt" ]] || die "packages.txt tidak ditemukan"
 [[ "$(uname -m)" == "x86_64" ]] || die "Build ini dikonfigurasi untuk x86_64"
@@ -24,24 +23,62 @@ pacman-key --populate archlinux
 pacman-key --keyserver hkps://keyserver.ubuntu.com --recv-keys "$FOENUI_KEY_FINGERPRINT"
 pacman-key --lsign-key "$FOENUI_KEY_FINGERPRINT"
 
-# Register the published FOENUI binary repository before dependency resolution.
-if ! grep -q '^\[foenui-repo\]$' /etc/pacman.conf; then
-  cat >> /etc/pacman.conf <<EOF
-
-[foenui-repo]
-SigLevel = Required DatabaseRequired
-Server = ${REPO_URL}
-EOF
-fi
-
-log "Update Arch Linux container and synchronize foenui-repo"
+# First synchronize only the official Arch repositories. On a fresh deployment,
+# the FOENUI database does not exist yet, so registering it before this step
+# would make pacman fail with HTTP 404 before any package can be built.
+log "Update Arch Linux container using official repositories"
 pacman -Syu --noconfirm
 
 log "Install build tools dan Rust toolchain (provider cargo eksplisit)"
 pacman -S --needed --noconfirm git sudo base-devel pacman-contrib python rust
 
+# Enable FOENUI only after its database has actually been published.
+# HTTP 404 is the expected state on the first run; any other HTTP/network
+# failure is treated as an error instead of silently hiding repository issues.
+log "Check whether the FOENUI repository database is published"
+if repo_db_status="$(python3 - "$REPO_URL/${REPO_NAME}.db" <<'PY'
+import sys
+import urllib.error
+import urllib.request
+
+url = sys.argv[1]
+request = urllib.request.Request(
+    url,
+    headers={"User-Agent": "foenui-repo-builder/3"},
+)
+try:
+    with urllib.request.urlopen(request, timeout=30) as response:
+        response.read(1)
+    print("available")
+except urllib.error.HTTPError as exc:
+    if exc.code == 404:
+        print("missing")
+    else:
+        raise
+PY
+)"; then
+  if [[ "$repo_db_status" == "available" ]]; then
+    if ! grep -q '^\[foenui-repo\]$' /etc/pacman.conf; then
+      cat >> /etc/pacman.conf <<EOF
+
+[foenui-repo]
+SigLevel = Required DatabaseRequired
+Server = ${REPO_URL}
+EOF
+    fi
+    log "FOENUI database found; synchronize foenui-repo"
+    pacman -Sy --noconfirm
+  elif [[ "$repo_db_status" == "missing" ]]; then
+    log "FOENUI database not found (first run); continue with official repositories"
+  else
+    die "Unexpected FOENUI repository probe result: $repo_db_status"
+  fi
+else
+  die "Failed to check FOENUI repository database"
+fi
+
 id builder >/dev/null 2>&1 || useradd --create-home --shell /bin/bash builder
-printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/99-builder
+printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/99-builder
 chmod 0440 /etc/sudoers.d/99-builder
 
 rm -rf "$BUILD_ROOT"
@@ -63,5 +100,5 @@ log "Generating pacman repository database: ${REPO_NAME}"
 repo-add --quiet "$REPO_DIR/${REPO_NAME}.db.tar.gz" "${archives[@]}"
 
 log "Repository build completed"
-printf 'Packages published:\n'
-printf '  %s\n' "${archives[@]##*/]}"
+printf 'Packages published:\\n'
+printf '  %s\\n' "${archives[@]##*/]}"
