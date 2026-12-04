@@ -123,9 +123,14 @@ def main() -> None:
     work = ROOT / ".aur-check"
     work.mkdir(exist_ok=True)
     selected: list[str] = []
+    seen_bases: set[str] = set()
     try:
         for name in packages:
             base = get_aur_base(name)
+            if base in seen_bases:
+                print(f"SKIP {name}: package base {base} already checked")
+                continue
+            seen_bases.add(base)
             srcinfo = fetch_srcinfo(base, work)
             version, output_names = parse_srcinfo(srcinfo)
             mismatches = [
