@@ -8,8 +8,8 @@ BUILD_ROOT="/tmp/foenui-repo-build"
 REPO_NAME="${REPO_NAME:-foenui-repo}"
 REPO_URL="${AUR_REPO_URL:-https://aur.foenui.net/x86_64}"
 
-log() { printf '[%s] %s\\n' "$(date -u +'%H:%M:%S')" "$*"; }
-die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
+log() { printf '[%s] %s\n' "$(date -u +'%H:%M:%S')" "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ -f "${ROOT}/packages.txt" ]] || die "packages.txt tidak ditemukan"
 [[ "$(uname -m)" == "x86_64" ]] || die "Build ini dikonfigurasi untuk x86_64"
@@ -78,7 +78,7 @@ else
 fi
 
 id builder >/dev/null 2>&1 || useradd --create-home --shell /bin/bash builder
-printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\\n' > /etc/sudoers.d/99-builder
+printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/99-builder
 chmod 0440 /etc/sudoers.d/99-builder
 
 rm -rf "$BUILD_ROOT"
@@ -100,5 +100,5 @@ log "Generating pacman repository database: ${REPO_NAME}"
 repo-add --quiet "$REPO_DIR/${REPO_NAME}.db.tar.gz" "${archives[@]}"
 
 log "Repository build completed"
-printf 'Packages published:\\n'
-printf '  %s\\n' "${archives[@]##*/]}"
+printf 'Packages published:\n'
+printf '  %s\n' "${archives[@]##*/]}"
