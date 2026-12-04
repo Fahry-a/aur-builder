@@ -4,3 +4,4 @@
 # paru
 # visual-studio-code-bin
 waywallen
+mocktail
