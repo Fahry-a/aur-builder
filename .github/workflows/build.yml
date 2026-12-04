@@ -106,9 +106,9 @@ jobs:
           : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY secret}"
           : "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS secret}"
           install -d -m 700 ~/.ssh
-          printf '%s\\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          printf '%s\\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
       - name: Upload package files, then publish the database
