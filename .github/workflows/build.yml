@@ -1,4 +1,4 @@
-name: Build and deploy Fahry AUR repository
+name: Build and deploy FOENUI pacman repository
 
 on:
   push:
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: fahry-aur-vps-deploy
+  group: foenui-repo-vps-deploy
   cancel-in-progress: false
 
 env:
@@ -135,10 +135,10 @@ jobs:
           # Publish the new DB archive and its symlink last.
           rsync -av --no-perms --no-owner --no-group \
             -e "ssh -p $PORT" \
-            repo/x86_64/fahry-aur.db.tar.gz \
-            repo/x86_64/fahry-aur.db \
+            repo/x86_64/foenui-repo.db.tar.gz \
+            repo/x86_64/foenui-repo.db \
             "$REMOTE:$DEST"
 
           curl --fail --silent --show-error \
-            https://aur.foenui.net/x86_64/fahry-aur.db \
+            https://aur.foenui.net/x86_64/foenui-repo.db \
             --output /dev/null
