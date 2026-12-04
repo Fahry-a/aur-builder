@@ -13,13 +13,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILD_ROOT = Path("/tmp/fahry-aur-build")
+BUILD_ROOT = Path("/tmp/foenui-repo-build")
 REPO_DIR = ROOT / "repo" / "x86_64"
 BUILDER = "builder"
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/search/"
 BUILT: set[str] = set()
 BUILDING: list[str] = []
-COPIED: set[str] = set()
 
 
 def log(message: str) -> None:
@@ -72,7 +71,7 @@ def srcinfo_dependencies(srcinfo: Path) -> list[str]:
 def aur_search(dep: str) -> dict:
     name = dependency_name(dep)
     url = AUR_RPC + urllib.parse.quote(name) + "?by=name-desc"
-    request = urllib.request.Request(url, headers={"User-Agent": "fahry-aur-builder/2"})
+    request = urllib.request.Request(url, headers={"User-Agent": "foenui-repo-builder/3"})
     with urllib.request.urlopen(request, timeout=30) as response:
         payload = json.load(response)
     if payload.get("type") != "search":
@@ -140,7 +139,6 @@ def build_aur(dep: str) -> None:
             target = REPO_DIR / artifact.name
             if artifact.resolve() != target.resolve():
                 run(["install", "-m", "0644", str(artifact), str(target)])
-            COPIED.add(str(target))
 
         log(f"Install output AUR: {base}")
         run(["pacman", "-U", "--noconfirm", "--needed", *[str(p) for p in artifacts]])
