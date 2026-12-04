@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO_DIR = ROOT / "repo" / "x86_64"
 INCOMING = ROOT / "incoming"
 REPO_URL = "https://aur.foenui.net/x86_64"
-DB_NAME = "fahry-aur.db.tar.gz"
+DB_NAME = "foenui-repo.db.tar.gz"
 
 
 def fetch(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "fahry-aur-builder/3"})
+    request = urllib.request.Request(url, headers={"User-Agent": "foenui-repo-builder/3"})
     with urllib.request.urlopen(request, timeout=60) as response:
         return response.read()
 
@@ -81,8 +81,8 @@ def main() -> None:
     for package in incoming_packages:
         shutil.copy2(package, REPO_DIR / package.name)
 
-    for pattern in ("fahry-aur.db", "fahry-aur.db.tar.gz",
-                    "fahry-aur.files", "fahry-aur.files.tar.gz"):
+    for pattern in ("foenui-repo.db", "foenui-repo.db.tar.gz",
+                    "foenui-repo.files", "foenui-repo.files.tar.gz"):
         (REPO_DIR / pattern).unlink(missing_ok=True)
 
     incoming_names = {p.name for p in incoming_packages}
@@ -100,7 +100,7 @@ def main() -> None:
         ["repo-add", "--quiet", str(REPO_DIR / DB_NAME), *map(str, archives)],
         check=True,
     )
-    db_link = REPO_DIR / "fahry-aur.db"
+    db_link = REPO_DIR / "foenui-repo.db"
     if not db_link.exists():
         db_link.symlink_to(DB_NAME)
     print(f"Repository DB generated with {len(archives)} package archives.")
