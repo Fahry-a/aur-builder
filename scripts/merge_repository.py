@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Merge fresh build artifacts with the currently published pacman repository."""
+from __future__ import annotations
+
+import io
+import shutil
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO_DIR = ROOT / "repo" / "x86_64"
+INCOMING = ROOT / "incoming"
+REPO_URL = "https://aur.foenui.net/x86_64"
+DB_NAME = "fahry-aur.db.tar.gz"
+
+
+def fetch(url: str) -> bytes:
+    request = urllib.request.Request(url, headers={"User-Agent": "fahry-aur-builder/3"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def parse_desc(content: str) -> dict[str, str]:
+    lines = content.splitlines()
+    result: dict[str, str] = {}
+    index = 0
+    while index < len(lines):
+        key = lines[index]
+        if key.startswith("%") and key.endswith("%") and index + 1 < len(lines):
+            result[key.strip("%")] = lines[index + 1].strip()
+            index += 2
+        else:
+            index += 1
+    return result
+
+
+def existing_filenames() -> list[str]:
+    try:
+        archive = fetch(f"{REPO_URL}/{DB_NAME}")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            print("No previous repository DB; initializing a new repository.")
+            return []
+        raise
+    names: list[str] = []
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as db:
+        for member in db.getmembers():
+            if not member.isfile() or not member.name.endswith("/desc"):
+                continue
+            stream = db.extractfile(member)
+            if stream is None:
+                continue
+            filename = parse_desc(stream.read().decode("utf-8", errors="replace")).get("FILENAME")
+            if filename:
+                if Path(filename).name != filename:
+                    raise RuntimeError(f"Unsafe package filename in DB: {filename}")
+                names.append(filename)
+    return list(dict.fromkeys(names))
+
+
+def main() -> None:
+    REPO_DIR.mkdir(parents=True, exist_ok=True)
+    incoming_packages = sorted(INCOMING.glob("*.pkg.tar.*"))
+    incoming_packages = [p for p in incoming_packages if not p.name.endswith((".sig", ".sig.gpg"))]
+    if not incoming_packages:
+        raise RuntimeError("No package archives found in downloaded build artifacts")
+
+    # Reuse every package archive referenced by the currently published DB.
+    for filename in existing_filenames():
+        target = REPO_DIR / filename
+        if target.is_file():
+            continue
+        url = f"{REPO_URL}/{urllib.parse.quote(filename)}"
+        print(f"Downloading existing package: {filename}")
+        target.write_bytes(fetch(url))
+
+    for package in incoming_packages:
+        shutil.copy2(package, REPO_DIR / package.name)
+
+    for pattern in ("fahry-aur.db", "fahry-aur.db.tar.gz",
+                    "fahry-aur.files", "fahry-aur.files.tar.gz"):
+        (REPO_DIR / pattern).unlink(missing_ok=True)
+
+    archives = sorted(
+        p for p in REPO_DIR.glob("*.pkg.tar.*")
+        if not p.name.endswith((".sig", ".sig.gpg"))
+    )
+    if not archives:
+        raise RuntimeError("Repository contains no package archives")
+
+    import subprocess
+    subprocess.run(
+        ["repo-add", "--quiet", str(REPO_DIR / DB_NAME), *map(str, archives)],
+        check=True,
+    )
+    db_link = REPO_DIR / "fahry-aur.db"
+    if not db_link.exists():
+        db_link.symlink_to(DB_NAME)
+    print(f"Repository DB generated with {len(archives)} package archives.")
+
+
+if __name__ == "__main__":
+    main()
