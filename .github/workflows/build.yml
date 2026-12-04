@@ -87,6 +87,9 @@ jobs:
       - name: Merge artifacts and regenerate repository database
         run: |
           docker run --rm \
+            --env AUR_REPO_URL \
+            --env HOST_UID="$(id -u)" \
+            --env HOST_GID="$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
             archlinux:base-devel \
@@ -95,6 +98,7 @@ jobs:
               pacman -Syu --noconfirm
               pacman -S --needed --noconfirm python
               python3 scripts/merge_repository.py
+              chown -R "$HOST_UID:$HOST_GID" repo
             '
 
       - name: Import GPG signing key
@@ -140,9 +144,14 @@ jobs:
 
           DB_ARCHIVE="repo/x86_64/foenui-repo.db.tar.gz"
           DB_FILE="repo/x86_64/foenui-repo.db"
+          FILES_ARCHIVE="repo/x86_64/foenui-repo.files.tar.gz"
+          FILES_FILE="repo/x86_64/foenui-repo.files"
           [[ -s "$DB_ARCHIVE" && -s "$DB_FILE" ]]
+          [[ -s "$FILES_ARCHIVE" && -s "$FILES_FILE" ]]
           sign_file "$DB_ARCHIVE"
           cp "$DB_ARCHIVE.sig" "$DB_FILE.sig"
+          sign_file "$FILES_ARCHIVE"
+          cp "$FILES_ARCHIVE.sig" "$FILES_FILE.sig"
 
           # Verify every signature before anything is uploaded.
           for package in "${packages[@]}"; do
@@ -150,6 +159,8 @@ jobs:
           done
           gpg --batch --verify "$DB_ARCHIVE.sig" "$DB_ARCHIVE"
           gpg --batch --verify "$DB_FILE.sig" "$DB_FILE"
+          gpg --batch --verify "$FILES_ARCHIVE.sig" "$FILES_ARCHIVE"
+          gpg --batch --verify "$FILES_FILE.sig" "$FILES_FILE"
 
       - name: Configure SSH
         env:
@@ -186,15 +197,25 @@ jobs:
             --include='*.pkg.tar.*' --exclude='*' \
             repo/x86_64/ "$REMOTE:$DEST"
 
-          # Publish the new DB archive and its symlink last.
+          # Publish the new DB and files archives last.
           rsync -av --no-perms --no-owner --no-group \
             -e "ssh -p $PORT" \
             repo/x86_64/foenui-repo.db.tar.gz \
             repo/x86_64/foenui-repo.db.tar.gz.sig \
             repo/x86_64/foenui-repo.db \
             repo/x86_64/foenui-repo.db.sig \
+            repo/x86_64/foenui-repo.files.tar.gz \
+            repo/x86_64/foenui-repo.files.tar.gz.sig \
+            repo/x86_64/foenui-repo.files \
+            repo/x86_64/foenui-repo.files.sig \
             "$REMOTE:$DEST"
 
           curl --fail --silent --show-error \
             https://aur.foenui.net/x86_64/foenui-repo.db \
             --output /dev/null
+
+          # Remove obsolete package archives and signatures no longer in the DB.
+          rsync -av --delete --no-perms --no-owner --no-group \
+            -e "ssh -p $PORT" \
+            --include='*.pkg.tar.*' --exclude='*' \
+            repo/x86_64/ "$REMOTE:$DEST"

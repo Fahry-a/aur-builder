@@ -29,17 +29,25 @@ def read_package_list() -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def get_aur_base(name: str) -> str:
-    query = urllib.parse.urlencode({"arg[]": name})
-    request = urllib.request.Request(
-        f"{AUR_RPC}?{query}", headers={"User-Agent": "foenui-repo-builder/3"}
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = json.load(response)
-    results = payload.get("results", [])
-    if not results:
-        raise RuntimeError(f"AUR package not found: {name}")
-    return results[0].get("PackageBase") or results[0]["Name"]
+def get_aur_bases(names: list[str]) -> dict[str, str]:
+    bases: dict[str, str] = {}
+    chunk_size = 100
+    for start in range(0, len(names), chunk_size):
+        chunk = names[start:start + chunk_size]
+        query = urllib.parse.urlencode([("arg[]", name) for name in chunk])
+        request = urllib.request.Request(
+            f"{AUR_RPC}?{query}", headers={"User-Agent": "foenui-repo-builder/3"}
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.load(response)
+        for item in payload.get("results", []):
+            pkg_name = item.get("Name")
+            if pkg_name:
+                bases[pkg_name] = item.get("PackageBase") or pkg_name
+    for name in names:
+        if name not in bases:
+            raise RuntimeError(f"AUR package not found: {name}")
+    return bases
 
 
 def fetch_srcinfo(base: str, work: Path) -> str:
@@ -120,13 +128,14 @@ def main() -> None:
     if not packages:
         raise RuntimeError("packages.txt is empty")
     live_versions = fetch_repo_versions()
+    aur_bases = get_aur_bases(packages)
     work = ROOT / ".aur-check"
     work.mkdir(exist_ok=True)
     selected: list[str] = []
     seen_bases: set[str] = set()
     try:
         for name in packages:
-            base = get_aur_base(name)
+            base = aur_bases[name]
             if base in seen_bases:
                 print(f"SKIP {name}: package base {base} already checked")
                 continue

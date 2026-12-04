@@ -81,6 +81,11 @@ id builder >/dev/null 2>&1 || useradd --create-home --shell /bin/bash builder
 printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/99-builder
 chmod 0440 /etc/sudoers.d/99-builder
 
+# Skip generating -debug split packages in automated repository builds.
+if [[ -f /etc/makepkg.conf ]] && ! grep -q '^OPTIONS+=(!debug)$' /etc/makepkg.conf; then
+  printf '\nOPTIONS+=(!debug)\n' >> /etc/makepkg.conf
+fi
+
 rm -rf "$BUILD_ROOT"
 mkdir -p "$BUILD_ROOT" "$REPO_DIR"
 chown -R builder:builder "$BUILD_ROOT"
