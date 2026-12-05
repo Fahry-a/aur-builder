@@ -52,20 +52,29 @@ def install_official(dep: str) -> bool:
     return result.returncode == 0 and satisfied(dep)
 
 
-def srcinfo_dependencies(srcinfo: Path) -> list[str]:
+def srcinfo_metadata(srcinfo: Path) -> tuple[list[str], set[str]]:
+    """Return dependencies and package names produced by this PKGBUILD.
+
+    A split AUR package can declare dependencies between sibling outputs.
+    Those dependencies are satisfied by the same makepkg invocation and
+    must not be sent back through the recursive AUR resolver.
+    """
     if not srcinfo.is_file():
         raise RuntimeError(f".SRCINFO tidak ditemukan: {srcinfo}")
     deps: list[str] = []
+    package_names: set[str] = set()
     for raw in srcinfo.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if "=" not in line or line.startswith("#"):
             continue
         key, value = (part.strip() for part in line.split("=", 1))
-        if key in {"depends", "makedepends", "checkdepends",
-                   "depends_x86_64", "makedepends_x86_64", "checkdepends_x86_64"}:
+        if key == "pkgname" and value:
+            package_names.add(value)
+        elif key in {"depends", "makedepends", "checkdepends",
+                     "depends_x86_64", "makedepends_x86_64", "checkdepends_x86_64"}:
             if value:
                 deps.append(value)
-    return list(dict.fromkeys(deps))
+    return list(dict.fromkeys(deps)), package_names
 
 
 def aur_search(dep: str) -> dict:
@@ -110,8 +119,12 @@ def build_aur(dep: str) -> None:
             run(["rm", "-rf", str(source)])
         log(f"Clone AUR package base: {base}")
         run(["git", "clone", "--depth", "1", f"https://aur.archlinux.org/{base}.git", str(source)])
-        deps = srcinfo_dependencies(source / ".SRCINFO")
+        deps, package_names = srcinfo_metadata(source / ".SRCINFO")
         for child in deps:
+            child_name = dependency_name(child)
+            if child_name in package_names:
+                log(f"Skip sibling package dependency: {child} (provided by AUR base {base})")
+                continue
             if satisfied(child):
                 continue
             if install_official(child):
