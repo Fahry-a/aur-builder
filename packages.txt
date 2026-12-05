@@ -5,3 +5,4 @@
 # visual-studio-code-bin
 waywallen
 mocktail
+waywallen-display
