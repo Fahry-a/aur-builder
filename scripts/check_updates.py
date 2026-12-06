@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LOCAL_PACKAGES_DIR = ROOT / "local-packages"
 REPO_URL = os.environ.get("AUR_REPO_URL", "https://aur.foenui.net/x86_64").rstrip("/")
 DB_NAME = "foenui-repo.db.tar.gz"
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
@@ -83,6 +84,52 @@ def parse_srcinfo(content: str) -> tuple[str, list[str]]:
     if epoch not in {"", "0"}:
         version = f"{epoch}:{version}"
     return version, list(dict.fromkeys(names))
+
+
+def parse_pkgbuild(pkgbuild: Path) -> tuple[str, list[str]]:
+    """Fallback metadata parser when a local package has no .SRCINFO."""
+    script = (
+        'set -e; source ./PKGBUILD >/dev/null 2>&1; '
+        'printf "epoch=%s\\npkgver=%s\\npkgrel=%s\\n" "${epoch:-0}" "${pkgver:-}" "${pkgrel:-}"; '
+        'for name in "${pkgname[@]}"; do printf "pkgname=%s\\n" "$name"; done'
+    )
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=pkgbuild.parent,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    return parse_srcinfo(result.stdout)
+
+
+def discover_local_packages() -> tuple[dict[str, tuple[str, list[str]]], dict[str, str]]:
+    """Return local package bases and a name/output -> base lookup."""
+    local_bases: dict[str, tuple[str, list[str]]] = {}
+    name_to_base: dict[str, str] = {}
+    if not LOCAL_PACKAGES_DIR.is_dir():
+        return local_bases, name_to_base
+
+    for pkg_dir in sorted(LOCAL_PACKAGES_DIR.iterdir()):
+        if not pkg_dir.is_dir() or pkg_dir.name.startswith("."):
+            continue
+        srcinfo_path = pkg_dir / ".SRCINFO"
+        pkgbuild_path = pkg_dir / "PKGBUILD"
+        if srcinfo_path.is_file():
+            version, output_names = parse_srcinfo(srcinfo_path.read_text(encoding="utf-8"))
+        elif pkgbuild_path.is_file():
+            version, output_names = parse_pkgbuild(pkgbuild_path)
+        else:
+            continue
+
+        base = pkg_dir.name
+        local_bases[base] = (version, output_names)
+        name_to_base[base] = base
+        for output in output_names:
+            name_to_base.setdefault(output, base)
+
+    return local_bases, name_to_base
 
 
 def parse_desc(content: str) -> dict[str, str]:
@@ -161,48 +208,64 @@ def package_archive_exists(filename: str) -> bool:
         raise
 
 
+def check_package_base(
+    base: str,
+    version: str,
+    output_names: list[str],
+    live_packages: dict[str, tuple[str, str]],
+    selected: list[str],
+) -> None:
+    outdated: list[str] = []
+    missing_archives: list[str] = []
+    for output in output_names:
+        published = live_packages.get(output)
+        if published is None or published[0] != version:
+            outdated.append(output)
+            continue
+        filename = published[1]
+        if not package_archive_exists(filename):
+            missing_archives.append(filename)
+
+    if outdated or missing_archives:
+        reasons = []
+        if outdated:
+            reasons.append("missing/outdated DB entries: " + ", ".join(outdated))
+        if missing_archives:
+            reasons.append("missing archives: " + ", ".join(missing_archives))
+        print(f"BUILD {base}: expected {version}; " + "; ".join(reasons))
+        if base not in selected:
+            selected.append(base)
+    else:
+        print(f"SKIP {base}: all package outputs and archives available at {version}")
+
+
 def main() -> None:
     packages = read_package_list()
-    if not packages:
-        raise RuntimeError("packages.txt is empty")
+    local_bases, local_name_to_base = discover_local_packages()
+    if not packages and not local_bases:
+        raise RuntimeError("packages.txt and local-packages/ are both empty")
+
     live_packages = fetch_repo_packages()
-    aur_bases = get_aur_bases(packages)
+    aur_packages = [name for name in packages if name not in local_name_to_base]
+    aur_bases = get_aur_bases(aur_packages) if aur_packages else {}
+
     work = ROOT / ".aur-check"
     work.mkdir(exist_ok=True)
     selected: list[str] = []
-    seen_bases: set[str] = set()
+    seen_aur_bases: set[str] = set()
     try:
-        for name in packages:
+        for base, (version, output_names) in local_bases.items():
+            check_package_base(base, version, output_names, live_packages, selected)
+
+        for name in aur_packages:
             base = aur_bases[name]
-            if base in seen_bases:
+            if base in seen_aur_bases:
                 print(f"SKIP {name}: package base {base} already checked")
                 continue
-            seen_bases.add(base)
+            seen_aur_bases.add(base)
             srcinfo = fetch_srcinfo(base, work)
             version, output_names = parse_srcinfo(srcinfo)
-
-            outdated: list[str] = []
-            missing_archives: list[str] = []
-            for output in output_names:
-                published = live_packages.get(output)
-                if published is None or published[0] != version:
-                    outdated.append(output)
-                    continue
-                filename = published[1]
-                if not package_archive_exists(filename):
-                    missing_archives.append(filename)
-
-            if outdated or missing_archives:
-                reasons = []
-                if outdated:
-                    reasons.append("missing/outdated DB entries: " + ", ".join(outdated))
-                if missing_archives:
-                    reasons.append("missing archives: " + ", ".join(missing_archives))
-                print(f"BUILD {base}: expected {version}; " + "; ".join(reasons))
-                if base not in selected:
-                    selected.append(base)
-            else:
-                print(f"SKIP {base}: all package outputs and archives available at {version}")
+            check_package_base(base, version, output_names, live_packages, selected)
     finally:
         subprocess.run(["rm", "-rf", str(work)], check=False)
 

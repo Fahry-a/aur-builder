@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -13,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LOCAL_PACKAGES_DIR = ROOT / "local-packages"
 BUILD_ROOT = Path("/tmp/foenui-repo-build")
 REPO_DIR = ROOT / "repo" / "x86_64"
 BUILDER = "builder"
@@ -25,9 +27,9 @@ def log(message: str) -> None:
     print(f"[resolver] {message}", flush=True)
 
 
-def run(args: list[str], *, check: bool = True, capture: bool = False):
+def run(args: list[str], *, check: bool = True, capture: bool = False, cwd: Path | None = None):
     return subprocess.run(
-        args, check=check, text=True,
+        args, check=check, text=True, cwd=cwd,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
@@ -101,39 +103,102 @@ def aur_search(dep: str) -> dict:
     )
 
 
-def build_aur(dep: str) -> None:
-    info = aur_search(dep)
-    base = info.get("PackageBase") or info["Name"]
+def local_package_keys(pkg_dir: Path) -> set[str]:
+    """Return folder name, pkgbase, pkgname, and provides keys for a local package."""
+    keys: set[str] = {pkg_dir.name}
+    srcinfo = pkg_dir / ".SRCINFO"
+    if srcinfo.is_file():
+        lines = srcinfo.read_text(encoding="utf-8").splitlines()
+    else:
+        script = (
+            'set -e; source ./PKGBUILD >/dev/null 2>&1; '
+            'printf "pkgbase=%s\\n" "${pkgbase:-}"; '
+            'for name in "${pkgname[@]}"; do printf "pkgname=%s\\n" "$name"; done; '
+            'for prov in "${provides[@]}"; do printf "provides=%s\\n" "$prov"; done'
+        )
+        lines = run(["bash", "-c", script], capture=True, cwd=pkg_dir).stdout.splitlines()
+
+    for raw in lines:
+        line = raw.strip()
+        if "=" not in line or line.startswith("#"):
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if not value:
+            continue
+        if key in {"pkgbase", "pkgname"}:
+            keys.add(value)
+        elif key == "provides":
+            keys.add(dependency_name(value))
+    return keys
+
+
+def discover_local_packages() -> dict[str, Path]:
+    """Map local package names/provides to their directory under local-packages/."""
+    mapping: dict[str, Path] = {}
+    if not LOCAL_PACKAGES_DIR.is_dir():
+        return mapping
+    for pkg_dir in sorted(LOCAL_PACKAGES_DIR.iterdir()):
+        if not pkg_dir.is_dir() or pkg_dir.name.startswith("."):
+            continue
+        if not (pkg_dir / "PKGBUILD").is_file() and not (pkg_dir / ".SRCINFO").is_file():
+            continue
+        for key in local_package_keys(pkg_dir):
+            mapping.setdefault(key, pkg_dir)
+    return mapping
+
+
+def build_aur(dep: str, local_packages: dict[str, Path] | None = None) -> None:
+    if local_packages is None:
+        local_packages = discover_local_packages()
+    dep_key = dependency_name(dep)
+    local_dir = local_packages.get(dep) or local_packages.get(dep_key)
+
+    if local_dir is not None:
+        base = local_dir.name
+    else:
+        info = aur_search(dep)
+        base = info.get("PackageBase") or info["Name"]
+
     if base in BUILT:
         if not satisfied(dep):
-            raise RuntimeError(f"AUR package {base} sudah dibangun tetapi '{dep}' belum terpenuhi")
+            raise RuntimeError(f"Package {base} sudah dibangun tetapi '{dep}' belum terpenuhi")
         return
     if base in BUILDING:
         chain = " -> ".join(BUILDING + [base])
-        raise RuntimeError(f"Siklus dependensi AUR terdeteksi: {chain}")
+        raise RuntimeError(f"Siklus dependensi terdeteksi: {chain}")
 
     BUILDING.append(base)
     try:
         source = BUILD_ROOT / base
         if source.exists():
             run(["rm", "-rf", str(source)])
-        log(f"Clone AUR package base: {base}")
-        run(["git", "clone", "--depth", "1", f"https://aur.archlinux.org/{base}.git", str(source)])
+
+        if local_dir is not None:
+            log(f"Copy local package base: {base}")
+            shutil.copytree(local_dir, source)
+            run(["chown", "-R", f"{BUILDER}:{BUILDER}", str(source)])
+            if not (source / ".SRCINFO").is_file():
+                srcinfo_cmd = f"cd {shlex.quote(str(source))} && makepkg --printsrcinfo > .SRCINFO"
+                run(["runuser", "-u", BUILDER, "--", "bash", "-lc", srcinfo_cmd])
+        else:
+            log(f"Clone AUR package base: {base}")
+            run(["git", "clone", "--depth", "1", f"https://aur.archlinux.org/{base}.git", str(source)])
+
         deps, package_names = srcinfo_metadata(source / ".SRCINFO")
         for child in deps:
             child_name = dependency_name(child)
             if child_name in package_names:
-                log(f"Skip sibling package dependency: {child} (provided by AUR base {base})")
+                log(f"Skip sibling package dependency: {child} (provided by base {base})")
                 continue
             if satisfied(child):
                 continue
             if install_official(child):
                 continue
-            build_aur(child)
+            build_aur(child, local_packages)
             if not satisfied(child):
                 raise RuntimeError(f"Setelah build dependency, '{child}' masih belum terpenuhi")
 
-        log(f"Build AUR: {base}")
+        log(f"Build package: {base}")
         run(["chown", "-R", f"{BUILDER}:{BUILDER}", str(source)])
         command = f"cd {shlex.quote(str(source))} && makepkg --syncdeps --cleanbuild --noconfirm"
         run(["runuser", "-u", BUILDER, "--", "bash", "-lc", command])
@@ -173,11 +238,12 @@ def main() -> int:
     if not names:
         raise RuntimeError("packages.txt kosong")
 
+    local_packages = discover_local_packages()
     for name in names:
         log(f"Resolve target: {name}")
         if satisfied(name):
-            log(f"{name} sudah terpasang; tetap memastikan package AUR tersedia untuk repo")
-        build_aur(name)
+            log(f"{name} sudah terpasang; tetap memastikan package tersedia untuk repo")
+        build_aur(name, local_packages)
 
     log(f"Selesai. AUR package base dibangun: {', '.join(sorted(BUILT))}")
     return 0

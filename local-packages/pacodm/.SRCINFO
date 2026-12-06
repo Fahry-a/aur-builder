@@ -1,0 +1,23 @@
+pkgbase = pacodm
+	pkgdesc = pacman frontend with ODM parallel package downloads
+	pkgver = 7.1.1
+	pkgrel = 1
+	url = https://github.com/Fahry-a/pacman-odm
+	arch = x86_64
+	license = GPL-2.0-or-later
+	makedepends = meson
+	makedepends = ninja
+	makedepends = rust
+	makedepends = git
+	depends = pacman
+	depends = glibc
+	depends = libarchive
+	depends = gpgme
+	depends = libseccomp
+	depends = openssl
+	options = !lto
+	backup = etc/pacodm.conf
+	source = pacodm::git+https://github.com/Fahry-a/pacman-odm.git#tag=v7.1.1-odm
+	sha256sums = SKIP
+
+pkgname = pacodm

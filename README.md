@@ -12,6 +12,12 @@ Edit `packages.txt`, one AUR package name per line:
 waywallen
 ```
 
+For packages that are not available on the AUR, place each package base in
+`local-packages/<package-name>/` with its `PKGBUILD` (and optionally
+`.SRCINFO`, generated via `makepkg --printsrcinfo > .SRCINFO`) plus any local
+source files or patches. Folders under `local-packages/` are automatically
+checked and built alongside `packages.txt`.
+
 The workflow:
 - Reads the current `foenui-repo.db` from the VPS.
 - Reads each AUR package's `.SRCINFO` and compares every split-package output

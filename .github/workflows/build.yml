@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "packages.txt"
+      - "local-packages/**"
       - "scripts/**"
       - "README.md"
       - ".github/workflows/build.yml"
