@@ -13,6 +13,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from package_sources import fetch_pkgbuild, read_entries
+
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL_PACKAGES_DIR = ROOT / "local-packages"
 BUILD_ROOT = Path("/tmp/foenui-repo-build")
@@ -147,6 +149,22 @@ def discover_local_packages() -> dict[str, Path]:
     return mapping
 
 
+def discover_remote_packages(entries) -> dict[str, Path]:
+    """Stage remote PKGBUILDs so they use the same build path as local packages."""
+    staging = BUILD_ROOT / ".remote-sources"
+    mapping: dict[str, Path] = {}
+    for entry in entries:
+        if not entry.url:
+            continue
+        pkg_dir = staging / entry.name
+        if pkg_dir.exists():
+            run(["rm", "-rf", str(pkg_dir)])
+        fetch_pkgbuild(entry.url, pkg_dir)
+        for key in local_package_keys(pkg_dir):
+            mapping.setdefault(key, pkg_dir)
+    return mapping
+
+
 def build_aur(dep: str, local_packages: dict[str, Path] | None = None) -> None:
     if local_packages is None:
         local_packages = discover_local_packages()
@@ -226,20 +244,14 @@ def build_aur(dep: str, local_packages: dict[str, Path] | None = None) -> None:
 
 
 def main() -> int:
-    package_list = ROOT / "packages.txt"
-    names = []
-    for line in package_list.read_text(encoding="utf-8").splitlines():
-        value = line.split("#", 1)[0].strip()
-        if value:
-            if not re.fullmatch(r"[A-Za-z0-9@._+-]+", value):
-                raise RuntimeError(f"Nama package tidak valid: {value}")
-            names.append(value)
-    names = list(dict.fromkeys(names))
-    if not names:
+    entries = read_entries(ROOT / "packages.txt")
+    if not entries:
         raise RuntimeError("packages.txt kosong")
 
     local_packages = discover_local_packages()
-    for name in names:
+    local_packages.update(discover_remote_packages(entries))
+    for entry in entries:
+        name = entry.name
         log(f"Resolve target: {name}")
         if satisfied(name):
             log(f"{name} sudah terpasang; tetap memastikan package tersedia untuk repo")

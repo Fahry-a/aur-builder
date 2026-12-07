@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from package_sources import PackageEntry, fetch_pkgbuild, read_entries
+
 ROOT = Path(__file__).resolve().parent.parent
 LOCAL_PACKAGES_DIR = ROOT / "local-packages"
 REPO_URL = os.environ.get("AUR_REPO_URL", "https://aur.foenui.net/x86_64").rstrip("/")
@@ -20,15 +22,8 @@ AUR_RPC = "https://aur.archlinux.org/rpc/v5/info"
 USER_AGENT = "foenui-repo-builder/3"
 
 
-def read_package_list() -> list[str]:
-    names = []
-    for raw in (ROOT / "packages.txt").read_text(encoding="utf-8").splitlines():
-        name = raw.split("#", 1)[0].strip()
-        if name:
-            if not all(c.isalnum() or c in "@._+-" for c in name):
-                raise RuntimeError(f"Invalid package name: {name}")
-            names.append(name)
-    return list(dict.fromkeys(names))
+def read_package_list() -> list[PackageEntry]:
+    return read_entries(ROOT / "packages.txt")
 
 
 def get_aur_bases(names: list[str]) -> dict[str, str]:
@@ -104,15 +99,16 @@ def parse_pkgbuild(pkgbuild: Path) -> tuple[str, list[str]]:
     return parse_srcinfo(result.stdout)
 
 
-def discover_local_packages() -> tuple[dict[str, tuple[str, list[str]]], dict[str, str]]:
+def discover_local_packages(skip: set[str] | None = None) -> tuple[dict[str, tuple[str, list[str]]], dict[str, str]]:
     """Return local package bases and a name/output -> base lookup."""
     local_bases: dict[str, tuple[str, list[str]]] = {}
     name_to_base: dict[str, str] = {}
+    skip = skip or set()
     if not LOCAL_PACKAGES_DIR.is_dir():
         return local_bases, name_to_base
 
     for pkg_dir in sorted(LOCAL_PACKAGES_DIR.iterdir()):
-        if not pkg_dir.is_dir() or pkg_dir.name.startswith("."):
+        if not pkg_dir.is_dir() or pkg_dir.name.startswith(".") or pkg_dir.name in skip:
             continue
         srcinfo_path = pkg_dir / ".SRCINFO"
         pkgbuild_path = pkg_dir / "PKGBUILD"
@@ -214,6 +210,7 @@ def check_package_base(
     output_names: list[str],
     live_packages: dict[str, tuple[str, str]],
     selected: list[str],
+    target: str | None = None,
 ) -> None:
     outdated: list[str] = []
     missing_archives: list[str] = []
@@ -233,21 +230,25 @@ def check_package_base(
         if missing_archives:
             reasons.append("missing archives: " + ", ".join(missing_archives))
         print(f"BUILD {base}: expected {version}; " + "; ".join(reasons))
-        if base not in selected:
-            selected.append(base)
+        replay = target or base
+        if replay not in selected:
+            selected.append(replay)
     else:
         print(f"SKIP {base}: all package outputs and archives available at {version}")
 
 
 def main() -> None:
     packages = read_package_list()
-    local_bases, local_name_to_base = discover_local_packages()
+    remote_labels = {entry.name for entry in packages if entry.url}
+    local_bases, local_name_to_base = discover_local_packages(remote_labels)
     if not packages and not local_bases:
         raise RuntimeError("packages.txt and local-packages/ are both empty")
 
     live_packages = fetch_repo_packages()
-    aur_packages = [name for name in packages if name not in local_name_to_base]
-    aur_bases = get_aur_bases(aur_packages) if aur_packages else {}
+    remote_entries = [entry for entry in packages if entry.url]
+    aur_entries = [entry for entry in packages
+                   if not entry.url and entry.name not in local_name_to_base]
+    aur_bases = get_aur_bases([entry.name for entry in aur_entries]) if aur_entries else {}
 
     work = ROOT / ".aur-check"
     work.mkdir(exist_ok=True)
@@ -257,19 +258,28 @@ def main() -> None:
         for base, (version, output_names) in local_bases.items():
             check_package_base(base, version, output_names, live_packages, selected)
 
-        for name in aur_packages:
-            base = aur_bases[name]
+        for entry in remote_entries:
+            pkgbuild = fetch_pkgbuild(entry.url, work / "remote" / entry.name)
+            version, output_names = parse_pkgbuild(pkgbuild)
+            check_package_base(entry.name, version, output_names, live_packages,
+                               selected, target=entry.raw)
+
+        for entry in aur_entries:
+            base = aur_bases[entry.name]
             if base in seen_aur_bases:
-                print(f"SKIP {name}: package base {base} already checked")
+                print(f"SKIP {entry.name}: package base {base} already checked")
                 continue
             seen_aur_bases.add(base)
             srcinfo = fetch_srcinfo(base, work)
             version, output_names = parse_srcinfo(srcinfo)
-            check_package_base(base, version, output_names, live_packages, selected)
+            check_package_base(base, version, output_names, live_packages,
+                               selected, target=entry.raw)
     finally:
         subprocess.run(["rm", "-rf", str(work)], check=False)
 
-    matrix = {"include": [{"package": name} for name in selected]}
+    labels = {entry.raw: entry.name for entry in packages}
+    matrix = {"include": [{"package": target, "label": labels.get(target, target)}
+                          for target in selected]}
     output = Path(os.environ["GITHUB_OUTPUT"])
     with output.open("a", encoding="utf-8") as handle:
         handle.write(f"matrix={json.dumps(matrix, separators=(',', ':'))}\n")

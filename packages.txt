@@ -1,8 +1,10 @@
 # One AUR package name per line.
 # Keep AUR dependencies BEFORE the packages that depend on them.
+# A package can also be sourced from a GitHub PKGBUILD: name (tree-url or raw-url)
 # Example:
 # paru
 # visual-studio-code-bin
+pacodm (https://github.com/Fahry-a/pacman-odm/tree/master/packaging/pacodm)
 waywallen
 waywallen-display
 mocktail

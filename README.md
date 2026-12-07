@@ -12,6 +12,22 @@ Edit `packages.txt`, one AUR package name per line:
 waywallen
 ```
 
+A package can instead be built from a PKGBUILD hosted on GitHub. Put the
+package name followed by the URL in parentheses:
+
+```text
+pacodm (https://github.com/Fahry-a/pacman-odm/tree/master/packaging/pacodm)
+pacodm (https://raw.githubusercontent.com/Fahry-a/pacman-odm/refs/heads/master/packaging/pacodm/PKGBUILD)
+```
+
+Both forms resolve to the raw PKGBUILD; `.SRCINFO` is generated during the
+build with `makepkg --printsrcinfo`, and the version used for the update check
+is read from the PKGBUILD itself. Only the PKGBUILD is downloaded, so local
+companion files (patches, services, etc.) are not supported with this format —
+use `local-packages/` for those. Only point at repositories you trust: the
+PKGBUILD is executed as code. An entry here overrides a folder with the same
+name under `local-packages/`.
+
 For packages that are not available on the AUR, place each package base in
 `local-packages/<package-name>/` with its `PKGBUILD` (and optionally
 `.SRCINFO`, generated via `makepkg --printsrcinfo > .SRCINFO`) plus any local

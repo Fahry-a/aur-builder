@@ -63,11 +63,25 @@ jobs:
               bash scripts/build.sh
             '
 
+      - name: Encode epoch colon in artifact file names
+        run: |
+          set -Eeuo pipefail
+          mkdir -p artifact
+          shopt -s nullglob
+          for file in repo/x86_64/*.pkg.tar.zst; do
+            cp -- "$file" "artifact/${file##*/}"
+          done
+          # upload-artifact rejects ":" from pacman epoch versions.
+          for file in artifact/*; do
+            safe="${file//:/%3A}"
+            [[ "$file" == "$safe" ]] || mv -- "$file" "$safe"
+          done
+
       - name: Upload package archives
         uses: actions/upload-artifact@v4
         with:
-          name: aur-${{ matrix.package }}
-          path: repo/x86_64/*.pkg.tar.zst
+          name: aur-${{ matrix.label }}
+          path: artifact/*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 3
 
@@ -84,6 +98,15 @@ jobs:
         with:
           path: incoming
           merge-multiple: true
+
+      - name: Restore epoch colon in archive file names
+        run: |
+          set -Eeuo pipefail
+          shopt -s nullglob
+          for file in incoming/*.pkg.tar.zst; do
+            original="${file//%3A/:}"
+            [[ "$file" == "$original" ]] || mv -- "$file" "$original"
+          done
 
       - name: Merge artifacts and regenerate repository database
         run: |
