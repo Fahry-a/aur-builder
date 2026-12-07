@@ -4,7 +4,8 @@
 # Example:
 # paru
 # visual-studio-code-bin
-pacodm (https://github.com/Fahry-a/pacman-odm/tree/master/packaging/pacodm)
+
+#pacodm (https://github.com/Fahry-a/pacman-odm/tree/master/packaging/pacodm)
 waywallen
 waywallen-display
 mocktail
