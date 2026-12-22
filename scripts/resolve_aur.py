@@ -9,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -21,8 +22,11 @@ BUILD_ROOT = Path("/tmp/foenui-repo-build")
 REPO_DIR = ROOT / "repo" / "x86_64"
 BUILDER = "builder"
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/search/"
+AUR_INFO = "https://aur.archlinux.org/rpc/v5/info/"
+CONSTRAINT_RE = re.compile(r"^([<>]=?|=)?(.+)$")
 BUILT: set[str] = set()
 BUILDING: list[str] = []
+AUR_LATEST: dict[str, str | None] = {}
 
 
 def log(message: str) -> None:
@@ -47,6 +51,69 @@ def dependency_name(dep: str) -> str:
 
 def satisfied(dep: str) -> bool:
     return run(["pacman", "-T", dep], check=False, capture=True).returncode == 0
+
+
+def satisfies_version(version: str, constraint: str) -> bool:
+    required = constraint.strip()[len(dependency_name(constraint)):].strip()
+    if not required:
+        return True
+    match = CONSTRAINT_RE.fullmatch(required)
+    if not match:
+        raise RuntimeError(f"Format constraint tidak dikenali: {constraint}")
+    operator, target = match.groups()
+    comparison = int(run(["vercmp", version, target], check=True, capture=True).stdout.strip())
+    if operator in {None, "="}:
+        return comparison == 0
+    if operator == ">=":
+        return comparison >= 0
+    if operator == ">":
+        return comparison > 0
+    if operator == "<=":
+        return comparison <= 0
+    return comparison < 0
+
+
+def repo_version(name: str) -> str | None:
+    installed = run(["pacman", "-Q", name], check=False, capture=True)
+    if installed.returncode == 0:
+        fields = installed.stdout.strip().split()
+        if len(fields) >= 2:
+            return fields[1]
+    synced = run(["pacman", "-Si", name], check=False, capture=True)
+    if synced.returncode == 0:
+        for line in synced.stdout.splitlines():
+            if line.startswith("Version"):
+                return line.split(":", 1)[1].strip()
+    return None
+
+
+def aur_latest_base(dep: str) -> str | None:
+    """Prefer an exact-name AUR package when it is newer than pacman's candidate."""
+    name = dependency_name(dep)
+    if dep not in AUR_LATEST:
+        request = urllib.request.Request(
+            AUR_INFO + urllib.parse.quote(name),
+            headers={"User-Agent": "foenui-repo-builder/3"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = json.load(response)
+        except urllib.error.URLError:
+            AUR_LATEST[dep] = None
+            return None
+        if payload.get("type") != "multiinfo":
+            raise RuntimeError(f"Respons AUR RPC tidak valid untuk {dep}")
+        exact = next((item for item in payload.get("results", [])
+                      if item.get("Name") == name), None)
+        base = None
+        if exact is not None and satisfies_version(exact["Version"], dep):
+            candidate = repo_version(name)
+            if candidate is None or run(
+                ["vercmp", exact["Version"], candidate], check=True, capture=True
+            ).stdout.strip() == "1":
+                base = exact.get("PackageBase") or exact["Name"]
+        AUR_LATEST[dep] = base
+    return AUR_LATEST[dep]
 
 
 def install_official(dep: str) -> bool:
@@ -173,6 +240,8 @@ def build_aur(dep: str, local_packages: dict[str, Path] | None = None) -> None:
 
     if local_dir is not None:
         base = local_dir.name
+    elif aur_latest_base(dep) is not None:
+        base = aur_latest_base(dep)
     else:
         info = aur_search(dep)
         base = info.get("PackageBase") or info["Name"]
@@ -208,9 +277,8 @@ def build_aur(dep: str, local_packages: dict[str, Path] | None = None) -> None:
             if child_name in package_names:
                 log(f"Skip sibling package dependency: {child} (provided by base {base})")
                 continue
-            if satisfied(child):
-                continue
-            if install_official(child):
+            prefer_aur = child_name not in local_packages and aur_latest_base(child) is not None
+            if not prefer_aur and (satisfied(child) or install_official(child)):
                 continue
             build_aur(child, local_packages)
             if not satisfied(child):
