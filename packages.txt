@@ -10,5 +10,4 @@ waywallen
 waywallen-display
 mocktail
 odm-bin
-openscq30-cli
-openscq30-gui
+openscq30
