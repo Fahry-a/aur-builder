@@ -30,7 +30,7 @@ log "Update Arch Linux container using official repositories"
 pacman -Syu --noconfirm
 
 log "Install build tools dan Rust toolchain (provider cargo eksplisit)"
-pacman -S --needed --noconfirm git sudo base-devel pacman-contrib python rust
+pacman -S --needed --noconfirm git sudo base-devel pacman-contrib python rust gnupg
 
 # Enable FOENUI only after its database has actually been published.
 # HTTP 404 is the expected state on the first run; any other HTTP/network
@@ -81,6 +81,12 @@ id builder >/dev/null 2>&1 || useradd --create-home --shell /bin/bash builder
 printf 'builder ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/99-builder
 chmod 0440 /etc/sudoers.d/99-builder
 
+# makepkg verifies upstream Git source signatures using the builder's GPG home.
+# Import this package maintainer key before the resolver invokes makepkg.
+install -d -m 700 /home/builder/.gnupg
+chown builder:builder /home/builder/.gnupg
+runuser -u builder -- gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys 72CE2DDCDA12B906
+
 # Skip generating -debug split packages in automated repository builds.
 if [[ -f /etc/makepkg.conf ]] && ! grep -q '^OPTIONS+=(!debug)$' /etc/makepkg.conf; then
   printf '\nOPTIONS+=(!debug)\n' >> /etc/makepkg.conf
@@ -106,4 +112,4 @@ repo-add --quiet "$REPO_DIR/${REPO_NAME}.db.tar.gz" "${archives[@]}"
 
 log "Repository build completed"
 printf 'Packages published:\n'
-printf '  %s\n' "${archives[@]##*/]}"
+printf '  %s\n' "${archives[@]##*/}"
