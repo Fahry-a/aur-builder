@@ -12,3 +12,5 @@ mocktail
 odm-bin
 openscq30-cli
 openscq30-gui
+jdk25-temurin
+jdk-temurin
